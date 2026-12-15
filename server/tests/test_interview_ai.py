@@ -55,3 +55,28 @@ def test_unrelated_missing_module_is_not_hidden(monkeypatch):
     with pytest.raises(ModuleNotFoundError):
         get_interviewer()
     get_interviewer.cache_clear()
+
+
+async def test_opening_uses_bank_and_slow_model_preserves_question(monkeypatch):
+    import asyncio
+    from app.infrastructure.ai.fake import FakeChatProvider
+
+    layer = AILayerInterviewer()
+    layer._provider = FakeChatProvider(delay_s=0)
+    question = QuestionRef(1, "Что такое генератор?", "Эталон")
+    opening = [chunk async for chunk in layer.reply(_turn(asked=0), "next_question", question)]
+    assert question.text in "".join(opening)
+    followup = [chunk async for chunk in layer.reply(_turn(), "next_question", question)]
+    assert question.text in "".join(followup)
+    assert not layer._provider.calls
+
+    async def slow(*args):
+        await asyncio.sleep(10)
+        yield "Поздний ответ"
+
+    monkeypatch.setattr(layer._interviewer, "interviewer_turn", slow)
+    turn = _turn()
+    turn.deadline = asyncio.get_running_loop().time() + 0.02
+    turn.current_question = question
+    chunks = [chunk async for chunk in layer.reply(turn, "clarify")]
+    assert question.text in chunks[0] and "Эталон" not in chunks[0]

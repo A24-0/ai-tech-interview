@@ -44,6 +44,7 @@ class Turn:
     history: list[tuple[str, str]] = field(default_factory=list)  # (role, content), oldest first
     tokens_used: int = 0
     missing_detail: str | None = None
+    deadline: float | None = None
 
 
 class Interviewer(Protocol):
@@ -83,16 +84,40 @@ class AILayerInterviewer:
 
     async def decide_next_step(self, turn: Turn) -> NextStep:
         context = self._context(turn)
-        step = await self._interviewer.decide_next_step(context, self._provider)
+        turn.deadline = asyncio.get_running_loop().time() + 4
+        try:
+            async with asyncio.timeout_at(turn.deadline):
+                step = await self._interviewer.decide_next_step(context, self._provider)
+        except TimeoutError:
+            logger.warning("Answer analysis timed out for session %s", turn.session_id)
+            return "clarify"
         turn.missing_detail = context.missing_detail
         return step
 
     async def reply(
         self, turn: Turn, step: NextStep, next_question: QuestionRef | None = None
     ) -> AsyncIterator[str]:
+        # The displayed question and the grading reference must always match.
+        if step != "clarify":
+            async for chunk in StandInInterviewer(delay_s=0).reply(turn, step, next_question):
+                yield chunk
+            return
+        if turn.deadline is None:
+            turn.deadline = asyncio.get_running_loop().time() + 4
         stream = self._interviewer.interviewer_turn(
             self._context(turn), step, self._provider, self._question(next_question)
         )
+        try:
+            async with asyncio.timeout_at(turn.deadline):
+                first = await anext(stream)
+        except (TimeoutError, StopAsyncIteration, self._ai.AIUnavailable):
+            await stream.aclose()
+            if step == "clarify" and turn.current_question:
+                yield f"Можете привести пример к вашему ответу? Вопрос был таким: {turn.current_question.text}"
+            else:
+                yield StandInInterviewer._wording(turn, step, next_question)
+            return
+        yield first
         async for chunk in stream:
             yield chunk
 

@@ -17,7 +17,7 @@ from app.infrastructure.db.code_runs import CodeRunModel, interview_sessions
 
 router = APIRouter(prefix="/api", tags=["runs"])
 
-_PROBLEM_RESPONSES = {code: {"content": {"application/problem+json": {}}} for code in (401, 404, 409, 429)}
+_PROBLEM_RESPONSES = {code: {"content": {"application/problem+json": {}}} for code in (401, 404, 409, 429, 503)}
 
 
 def _problem(status_code: int, code: str, detail: str) -> JSONResponse:
@@ -64,6 +64,9 @@ async def create_run(
     existing = await _find_run(db, session_id, body.client_run_id)
     if existing is not None:
         return RunAccepted(run_id=existing.id, status=existing.status)
+
+    if os.getenv("SANDBOX_BACKEND") == "disabled":
+        return _problem(503, "sandbox_unavailable", "Запуск кода временно недоступен. Сохраните решение и повторите позже.")
 
     if session.status != "active":
         return _problem(409, "session_not_active", "Интервью уже завершено")

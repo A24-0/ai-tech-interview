@@ -192,3 +192,14 @@ async def test_empty_code_is_rejected(client: AsyncClient, session_factory: Fact
     )
 
     assert response.status_code == 422
+
+
+async def test_disabled_runner_does_not_queue(client, session_factory, monkeypatch):
+    monkeypatch.setenv("SANDBOX_BACKEND", "disabled")
+    user_id = uuid.uuid4()
+    session_id = await _session_with_task(session_factory, user_id)
+    response = await _submit(client, session_id, user_id)
+    assert response.status_code == 503
+    assert response.json()["code"] == "sandbox_unavailable"
+    async with session_factory() as db:
+        assert await db.scalar(sa.select(sa.func.count()).select_from(CodeRunModel)) == 0
