@@ -5,6 +5,8 @@ on:
     paths:
       - "server/**"
       - "sandbox/**"
+      - "deploy/**"
+      - "scripts/check_stack.py"
       - ".github/workflows/sandbox.yml"
   push:
     branches: [main, develop, "backend/**"]
@@ -69,16 +71,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Prepare disposable database and build services
         run: |
-          cat > .env <<'ENV'
-          POSTGRES_USER=app
-          POSTGRES_PASSWORD=local_test
-          POSTGRES_DB=acceptance
-          DATABASE_URL=postgresql+asyncpg://app:local_test@postgres:5432/acceptance
-          LLM_PROVIDER=fake
-          SANDBOX_BACKEND=docker
-          WORKER_CONCURRENCY=10
-          WORKER_POLL_MS=100
-          ENV
+          sed -e 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=local_test/' \
+              -e 's/^POSTGRES_DB=.*/POSTGRES_DB=acceptance/' \
+              -e 's|^DATABASE_URL=.*|DATABASE_URL=postgresql+asyncpg://app:local_test@postgres:5432/acceptance|' \
+              -e 's/^LLM_PROVIDER=.*/LLM_PROVIDER=fake/' .env.example > .env
           docker build -f ../sandbox/Dockerfile.runner -t interview-sandbox:latest ../sandbox
           docker compose build api
           docker compose up --wait --wait-timeout 120 --no-build api worker
@@ -86,7 +82,7 @@ jobs:
         run: docker compose exec -T api python - < ../scripts/check_stack.py
       - name: Verify backup and restore
         run: |
-          docker compose run --rm --no-deps backup sh -ec 'file=$(sh /opt/backup.sh); sh /opt/restore-check.sh "$file"'
+          docker compose run --rm --no-deps -e EXPECTED_REPORTS=30 backup sh -ec 'file=$(sh /opt/backup.sh); sh /opt/restore-check.sh "$file"'
       - name: Diagnose failed services
         if: failure()
         run: docker compose logs --tail=80 api worker docker-socket-proxy postgres
