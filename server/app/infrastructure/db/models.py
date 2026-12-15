@@ -64,6 +64,7 @@ class Question(Base):
     kind: Mapped[str] = mapped_column(String(16), default="theory")
     text: Mapped[str] = mapped_column(Text)
     expected_answer: Mapped[str] = mapped_column(Text)
+    criterion: Mapped[str] = mapped_column(Text, server_default="Корректность и полнота ответа")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
 
 
@@ -183,3 +184,12 @@ class LoginSession(Base):
     account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
     expires: Mapped[int] = mapped_column(BigInteger, index=True)
     deadline: Mapped[int] = mapped_column(BigInteger)
+
+
+class Report(Base):
+    __tablename__ = "reports"
+
+    session_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("interview_sessions.id", ondelete="CASCADE"), primary_key=True)
+    score: Mapped[float | None]
+    body: Mapped[dict[str, Any]] = mapped_column(JsonDocument)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

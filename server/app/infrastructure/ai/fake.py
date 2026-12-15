@@ -19,6 +19,7 @@ DEFAULT_TEXT = (
 )
 
 DEFAULT_JSON: dict[str, dict[str, Any]] = {
+    "Grade": {"score": 5, "feedback": "Демонстрационный пример оценки."},
     "CodeReview": {
         "summary": "Решение проходит часть тестов, стоит проверить граничные случаи.",
         "issues": [{"line": 1, "severity": "warning", "text": "Проверьте обработку пустого входа."}],
