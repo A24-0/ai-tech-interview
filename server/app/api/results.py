@@ -145,12 +145,8 @@ async def build_report(session_id: uuid.UUID, user: CurrentUserId, factory: Sess
                 current = None
             elif current is not None and message.role == "user":
                 current.append(message)
-        run = await db.scalar(select(CodeRunModel).where(
-            CodeRunModel.session_id == session_id, CodeRunModel.status == "done"
-        ).order_by(CodeRunModel.created_at.desc(), CodeRunModel.id.desc()).limit(1))
 
     theory: list[Body] = []
-    demo = isinstance(provider, FakeChatProvider) or bool(run and run.result and run.result.get("demo"))
     try:
         for question, answers in groups:
             if not answers:
@@ -161,6 +157,12 @@ async def build_report(session_id: uuid.UUID, user: CurrentUserId, factory: Sess
     except AIUnavailable:
         raise ApiError(503, "grading_unavailable", "Не удалось оценить ответы. Повторите позже.") from None
 
+    # The worker may finish reviewing the solution while the answers are being graded.
+    async with factory() as db:
+        run = await db.scalar(select(CodeRunModel).where(
+            CodeRunModel.session_id == session_id, CodeRunModel.status == "done"
+        ).order_by(CodeRunModel.created_at.desc(), CodeRunModel.id.desc()).limit(1))
+    demo = isinstance(provider, FakeChatProvider) or bool(run and run.result and run.result.get("demo"))
     scores: list[float] = []
     if theory:
         scores.append(sum(g["score"] for g in theory) / len(theory))

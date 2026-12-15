@@ -59,6 +59,18 @@ async def test_user_journey(session_factory, level, count):
         await processor.process(await queue.dequeue("worker"))
         assert (await api.get("/api/runs/" + run)).json()["status"] == "done"
         await api.post(path + "/finish")
+        # Simulate the worker completing the review during grading.
+        if level == "junior":
+            run_id = uuid.UUID(run)
+            ready = (await api.get("/api/runs/" + run)).json()["aiReview"]
+            await queue.save_review(run_id, {})
+            original = provider.complete_json
+
+            async def grade(*args, **kwargs):
+                await queue.save_review(run_id, ready)
+                return await original(*args, **kwargs)
+
+            provider.complete_json = grade
         report = (await api.post(path + "/report")).json()
         assert len(report["theory"]) == count
         assert report["practice"]["code"] == data["code"]
