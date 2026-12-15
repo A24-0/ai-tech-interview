@@ -58,3 +58,35 @@ jobs:
         run: python -m pytest sandbox/tests/evil -q
       - name: Parallel runs
         run: python -m pytest sandbox/tests/load -q
+
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: deploy
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare disposable database and build services
+        run: |
+          cat > .env <<'ENV'
+          POSTGRES_USER=app
+          POSTGRES_PASSWORD=local_test
+          POSTGRES_DB=acceptance
+          DATABASE_URL=postgresql+asyncpg://app:local_test@postgres:5432/acceptance
+          LLM_PROVIDER=fake
+          SANDBOX_BACKEND=docker
+          WORKER_CONCURRENCY=10
+          WORKER_POLL_MS=100
+          ENV
+          docker build -f ../sandbox/Dockerfile.runner -t interview-sandbox:latest ../sandbox
+          docker compose build api
+          docker compose up --wait --wait-timeout 120 --no-build api worker
+      - name: Check interviews and queued submissions
+        run: docker compose exec -T api python - < ../scripts/check_stack.py
+      - name: Verify backup and restore
+        run: |
+          docker compose run --rm --no-deps backup sh -ec 'file=$(sh /opt/backup.sh); sh /opt/restore-check.sh "$file"'
+      - name: Diagnose failed services
+        if: failure()
+        run: docker compose logs --tail=80 api worker docker-socket-proxy postgres
