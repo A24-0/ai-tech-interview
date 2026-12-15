@@ -64,6 +64,8 @@ class RunProcessor:
             return
 
         result_json = to_json(result)
+        if getattr(self._sandbox, "demo", False):
+            result_json["demo"] = True
         if not await self._queue.mark_done(run, result_json):
             logger.info("run_skipped", extra={"fields": {**fields, "reason": "cancelled during sandbox"}})
             return

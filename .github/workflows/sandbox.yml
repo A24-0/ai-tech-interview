@@ -45,6 +45,8 @@ jobs:
           DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
         run: alembic upgrade head && alembic check && alembic downgrade 3c5a1f0e9b21 && alembic upgrade head
       - name: Server tests
+        env:
+          JOURNEY_DOCKER: "1"
         working-directory: server
         run: python -m pytest -q
       - name: Types

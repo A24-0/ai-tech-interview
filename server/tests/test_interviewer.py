@@ -132,3 +132,12 @@ async def test_clarify_turn_asks_the_model_what_is_missing() -> None:
 
     system = provider.calls[1].messages[0].content
     assert "про изменяемость" in system
+
+
+async def test_clarify_reuses_current_answer_analysis():
+    context = ctx()
+    provider = FakeChatProvider(delay_s=0, json_responses=INCOMPLETE)
+    step = await decide_next_step(context, provider)
+    _ = [chunk async for chunk in interviewer_turn(context, step, provider)]
+    assert [call.purpose for call in provider.calls] == ["completeness", "interviewer"]
+    assert "про изменяемость" in provider.calls[-1].messages[0].content

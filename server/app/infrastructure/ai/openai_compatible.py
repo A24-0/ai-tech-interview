@@ -159,7 +159,7 @@ class OpenAICompatibleChatProvider:
 
     async def _post(self, messages: list[ChatMessage], json_mode: bool) -> dict[str, Any]:
         extra: dict[str, Any] = {"response_format": {"type": "json_object"}} if json_mode else {}
-        payload = self._payload(messages, **extra)
+        payload = self._payload(messages, temperature=0, **extra)
 
         async def once() -> dict[str, Any]:
             response = await self._client.post(self._url, json=payload, headers=self._headers)

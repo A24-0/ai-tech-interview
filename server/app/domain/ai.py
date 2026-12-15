@@ -77,6 +77,7 @@ class InterviewContext(CamelModel):
     current_question: QuestionDTO | None = None
     questions_asked: int = 0
     clarified_current: bool = False
+    missing_detail: str | None = None
     task_assigned: bool = False
     history: list[ChatMessage] = Field(default_factory=list)
     tokens_used: int = 0

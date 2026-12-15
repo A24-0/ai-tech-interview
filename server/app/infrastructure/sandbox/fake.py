@@ -8,6 +8,8 @@ from app.domain.sandbox import CodeMetrics, RunResult, TestCaseResult
 
 
 class FakeSandbox:
+    demo = True
+
     def __init__(self, *, timeout_delay_s: float = 1.0) -> None:
         self.timeout_delay_s = timeout_delay_s
 

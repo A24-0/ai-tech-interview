@@ -30,7 +30,7 @@ class QuestionRef:
     expected_answer: str
 
 
-@dataclass(frozen=True)
+@dataclass
 class Turn:
     """What the API knows about the session when the interviewer speaks."""
 
@@ -43,6 +43,7 @@ class Turn:
     task_assigned: bool = False
     history: list[tuple[str, str]] = field(default_factory=list)  # (role, content), oldest first
     tokens_used: int = 0
+    missing_detail: str | None = None
 
 
 class Interviewer(Protocol):
@@ -77,10 +78,14 @@ class AILayerInterviewer:
             task_assigned=turn.task_assigned,
             history=[self._ai.ChatMessage(role=role, content=content) for role, content in turn.history],
             tokens_used=turn.tokens_used,
+            missing_detail=turn.missing_detail,
         )
 
     async def decide_next_step(self, turn: Turn) -> NextStep:
-        return await self._interviewer.decide_next_step(self._context(turn), self._provider)
+        context = self._context(turn)
+        step = await self._interviewer.decide_next_step(context, self._provider)
+        turn.missing_detail = context.missing_detail
+        return step
 
     async def reply(
         self, turn: Turn, step: NextStep, next_question: QuestionRef | None = None

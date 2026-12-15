@@ -1,3 +1,4 @@
+import os
 import uuid
 
 import httpx
@@ -10,6 +11,8 @@ from app.infrastructure.ai.reviewer import review_code
 from app.infrastructure.db.run_queue import PgCodeRunQueue
 from app.infrastructure.db.session import get_session, get_session_factory
 from app.infrastructure.sandbox.fake import FakeSandbox
+from app.infrastructure.sandbox.docker_sandbox import DockerSandbox
+from app.infrastructure.sandbox.runner_io import SandboxSettings
 from app.main import create_app
 from app.worker.processor import RunProcessor
 from app.worker.settings import WorkerSettings
@@ -18,7 +21,8 @@ from tests.conftest import auth, seed_bank
 pytestmark = pytest.mark.db
 
 
-async def test_user_journey(session_factory):
+@pytest.mark.parametrize("level, count", [("junior", 3), ("middle", 4), ("senior", 5)])
+async def test_user_journey(session_factory, level, count):
     async def session():
         async with session_factory() as db:
             yield db
@@ -33,13 +37,13 @@ async def test_user_journey(session_factory):
     })
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api:
         assert (await api.get("/api/ready")).status_code == 503
-        topic = await seed_bank(session_factory)
+        topic = await seed_bank(session_factory, level=level, questions=count)
         assert (await api.get("/api/ready")).status_code == 200
         signup = await api.post("/api/auth/register", json={"email": "user@example.com", "password": "test password 123"})
         api.headers.update(auth(signup.json()["accessToken"]))
-        start = await api.post("/api/interviews", json={"topicId": topic, "level": "junior"})
+        start = await api.post("/api/interviews", json={"topicId": topic, "level": level})
         path = "/api/interviews/" + start.json()["id"]
-        for _ in range(3):
+        for _ in range(count):
             data = {"clientMessageId": str(uuid.uuid4()), "content": "Пример ответа"}
             assert "event: done" in (await api.post(path + "/messages", json=data)).text
         data = {"clientRunId": str(uuid.uuid4()), "code": "def solve(nums, k): return False"}
@@ -49,12 +53,16 @@ async def test_user_journey(session_factory):
         async def review(task, code, result):
             return await review_code(task, code, result, provider)
 
-        processor = RunProcessor(queue, FakeSandbox(), review, WorkerSettings())
+        live = os.getenv("JOURNEY_DOCKER") == "1"
+        sandbox = DockerSandbox(SandboxSettings.from_env()) if live else FakeSandbox()
+        processor = RunProcessor(queue, sandbox, review, WorkerSettings())
         await processor.process(await queue.dequeue("worker"))
         assert (await api.get("/api/runs/" + run)).json()["status"] == "done"
         await api.post(path + "/finish")
         report = (await api.post(path + "/report")).json()
-        assert len(report["theory"]) == 3
+        assert len(report["theory"]) == count
+        assert report["practice"]["code"] == data["code"]
+        assert report["practice"]["total"] == (1 if live else 3)
         assert report["practice"]["runId"] == run
         assert report["practice"]["review"]["issues"][0]["line"] == 1
         assert (await api.get("/api/interviews")).json()[0]["status"] == "finished"

@@ -73,6 +73,7 @@ async def decide_next_step(ctx: InterviewContext, provider: ChatProvider) -> Nex
         return after
     verdict = await check_completeness(ctx, answer, provider)
     if verdict is not None and not verdict.complete:
+        ctx.missing_detail = verdict.missing or "деталей и примеров"
         return "clarify"
     return after
 
@@ -108,9 +109,9 @@ async def interviewer_turn(
     provider: ChatProvider,
     next_question: QuestionDTO | None = None,
 ) -> AsyncIterator[str]:
-    missing: str | None = None
+    missing = ctx.missing_detail
     answer = last_answer(ctx)
-    if step == "clarify" and answer is not None:
+    if step == "clarify" and answer is not None and missing is None:
         verdict = await check_completeness(ctx, answer, provider)
         missing = verdict.missing if verdict else None
     messages = build_messages(ctx, step, next_question, missing)
