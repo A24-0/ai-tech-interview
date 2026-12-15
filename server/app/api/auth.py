@@ -15,7 +15,7 @@ from app.api.deps import CurrentAccount, SessionFactory, SessionKey, digest
 from app.api.errors import ApiError
 from app.api.schemas.interviews import Level
 from app.domain.base import CamelModel
-from app.infrastructure.db.models import Account, LoginSession
+from app.infrastructure.db.models import Account, InterviewSession, LoginSession
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 hasher = PasswordHasher()
@@ -120,3 +120,23 @@ async def update(data: Profile, account: CurrentAccount, factory: SessionFactory
         account.name = data.name.strip()
         account.level = data.level
         return await me(account)
+
+
+class Confirmation(CamelModel):
+    password: SecretStr = Field(min_length=12, max_length=256)
+
+
+@router.delete("/me", status_code=204)
+async def remove_account(data: Confirmation, account: CurrentAccount, factory: SessionFactory) -> None:
+    try:
+        await anyio.to_thread.run_sync(
+            hasher.verify, account.password_hash, data.password.get_secret_value(), limiter=limit,
+        )
+    except VerifyMismatchError:
+        raise ApiError(403, "confirmation_failed", "Не удалось подтвердить пароль") from None
+    async with factory() as db, db.begin():
+        await db.get(Account, account.id, with_for_update=True)
+        await db.execute(delete(LoginSession).where(LoginSession.account_id == account.id))
+        # The database cascades interview deletion to messages, submissions and reports.
+        await db.execute(delete(InterviewSession).where(InterviewSession.user_id == account.id))
+        await db.execute(delete(Account).where(Account.id == account.id))

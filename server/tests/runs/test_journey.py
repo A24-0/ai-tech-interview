@@ -67,3 +67,15 @@ async def test_user_journey(session_factory, level, count):
         assert report["practice"]["review"]["issues"][0]["line"] == 1
         assert (await api.get("/api/interviews")).json()[0]["status"] == "finished"
         assert (await api.get("/api/progress")).json()[0]["graded"] == 0
+
+        denied = await api.request("DELETE", "/api/auth/me", json={"password": "another password"})
+        assert denied.status_code == 403
+        removed = await api.request("DELETE", "/api/auth/me", json={"password": "test password 123"})
+        assert removed.status_code == 204
+        assert (await api.get("/api/auth/me")).status_code == 401
+        async with session_factory() as db:
+            from sqlalchemy import func, select
+            from app.infrastructure.db.models import Account, InterviewSession, LoginSession, Message, Report
+            from app.infrastructure.db.code_runs import CodeRunModel
+            for table in (Account, LoginSession, InterviewSession, Message, CodeRunModel, Report):
+                assert await db.scalar(select(func.count()).select_from(table)) == 0

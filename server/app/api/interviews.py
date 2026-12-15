@@ -34,7 +34,7 @@ from app.api.schemas.interviews import (
 )
 from app.infrastructure.db.run_queue import cancel_runs_for_session
 from app.domain.interview import DomainError, state_of
-from app.infrastructure.db.models import CodeTask, InterviewSession, Message, Question
+from app.infrastructure.db.models import Account, CodeTask, InterviewSession, Message, Question
 from app.infrastructure.db.repositories import SqlAlchemyInterviewRepository
 
 logger = logging.getLogger(__name__)
@@ -143,6 +143,8 @@ async def start_interview(
 
     async with factory() as db:
         repo = SqlAlchemyInterviewRepository(db)
+        if await db.get(Account, user_id, with_for_update=True) is None:
+            raise ApiError(401, "unauthorized", "Войдите в аккаунт")
         session = InterviewSession(
             id=session_id,
             user_id=user_id,
