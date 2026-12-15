@@ -28,6 +28,8 @@ class BankQuestion(CamelModel):
     kind: Literal["theory", "practice"] = "theory"
     text: str = Field(min_length=1)
     expected_answer: str = Field(min_length=1)
+    criterion: str = Field(default="Корректность и полнота ответа", min_length=1, max_length=1000)
+    is_active: bool = True
 
 
 class BankTask(CamelModel):
@@ -40,6 +42,7 @@ class BankTask(CamelModel):
     tests: list[dict[str, Any]] = Field(min_length=1)
     limits: dict[str, Any]
     reference_solution: str = Field(min_length=1)
+    is_active: bool = True
 
 
 class Bank(CamelModel):

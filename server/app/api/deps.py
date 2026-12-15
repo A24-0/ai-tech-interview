@@ -3,7 +3,7 @@ import time
 import uuid
 from typing import Annotated
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -29,13 +29,14 @@ def session_key(authorization: Annotated[str | None, Header()] = None) -> str:
 SessionKey = Annotated[str, Depends(session_key)]
 
 
-async def current_account(key: SessionKey, factory: SessionFactory) -> Account:
+async def current_account(request: Request, key: SessionKey, factory: SessionFactory) -> Account:
     async with factory() as db:
         account = await db.scalar(select(Account).join(LoginSession).where(
             LoginSession.digest == key, LoginSession.expires > int(time.time())
         ))
     if account is None:
         raise ApiError(401, "unauthorized", "Войдите в аккаунт")
+    request.state.actor = str(account.id)
     return account
 
 

@@ -3,11 +3,13 @@
 """Admin endpoints: bank import (FR-16)."""
 
 from fastapi import APIRouter
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import AdminUserId, SessionFactory
 from app.api.errors import ApiError
-from app.domain.bank import Bank, ImportResult, UnknownTopicError
+from app.infrastructure.db.models import Question, CodeTask, Topic
+from app.domain.bank import BankQuestion, BankTask, Bank, ImportResult, UnknownTopicError
 from app.infrastructure.db.bank_import import import_bank
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -23,3 +25,53 @@ async def import_bank_endpoint(bank: Bank, _: AdminUserId, factory: SessionFacto
         raise ApiError(422, "unknown_topic", "Тема не найдена", detail=f"topicCode {exc.code!r}") from None
     except IntegrityError:  # the bank changed under us (another import without the PostgreSQL lock)
         raise ApiError(409, "import_conflict", "Банк изменился во время импорта, повторите") from None
+
+
+class QuestionRecord(BankQuestion):
+    id: int
+
+
+class TaskRecord(BankTask):
+    id: int
+
+
+@router.get("/questions")
+async def questions(_: AdminUserId, factory: SessionFactory) -> list[QuestionRecord]:
+    async with factory() as db:
+        rows = await db.execute(select(Question, Topic.code).join(Topic).order_by(Question.id))
+        return [QuestionRecord.model_validate({**vars(row), "topic_code": code}) for row, code in rows]
+
+
+@router.get("/tasks")
+async def tasks(_: AdminUserId, factory: SessionFactory) -> list[TaskRecord]:
+    async with factory() as db:
+        rows = await db.execute(select(CodeTask, Topic.code).join(Topic).order_by(CodeTask.id))
+        return [TaskRecord.model_validate({**vars(row), "topic_code": code}) for row, code in rows]
+
+
+async def replace(factory: SessionFactory, key: int, data: BankQuestion | BankTask) -> None:
+    try:
+        async with factory() as db, db.begin():
+            model = Question if isinstance(data, BankQuestion) else CodeTask
+            row = await db.get(model, key, with_for_update=True)
+            if row is None:
+                raise ApiError(404, "entry_missing", "Запись не найдена")
+            topic = await db.scalar(select(Topic.id).where(Topic.code == data.topic_code))
+            if topic is None:
+                raise ApiError(422, "unknown_topic", "Тема не найдена")
+            row.topic_id = topic
+            for field in type(data).model_fields:
+                if field != "topic_code":
+                    setattr(row, field, getattr(data, field))
+    except IntegrityError:
+        raise ApiError(409, "duplicate_entry", "Такая запись уже существует") from None
+
+
+@router.put("/questions/{key}", status_code=204)
+async def edit_question(key: int, data: BankQuestion, _: AdminUserId, factory: SessionFactory) -> None:
+    await replace(factory, key, data)
+
+
+@router.put("/tasks/{key}", status_code=204)
+async def edit_task(key: int, data: BankTask, _: AdminUserId, factory: SessionFactory) -> None:
+    await replace(factory, key, data)

@@ -61,7 +61,8 @@ async def import_bank(db: AsyncSession, bank: Bank) -> ImportResult:
             "kind": item.kind,
             "text": question_text,
             "expected_answer": item.expected_answer,
-            "is_active": True,
+            "criterion": item.criterion,
+            "is_active": item.is_active,
         }
         _upsert(db, questions.get((tid, question_text)), Question, fields, result.questions)
 
@@ -78,7 +79,7 @@ async def import_bank(db: AsyncSession, bank: Bank) -> ImportResult:
             "tests": item.tests,
             "limits": item.limits,
             "reference_solution": item.reference_solution,
-            "is_active": True,
+            "is_active": item.is_active,
         }
         _upsert(db, tasks.get((tid, title)), CodeTask, fields, result.tasks)
 

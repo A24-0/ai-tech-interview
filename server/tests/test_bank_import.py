@@ -138,3 +138,18 @@ def test_command_line_reports_unknown_topic(tmp_path, capsys, monkeypatch):
 
     assert import_bank.main([str(tasks_file)]) == 1
     assert "python_basics" in capsys.readouterr().err
+
+
+async def test_admin_edits(client):
+    await client.post("/api/admin/import", json=_bank(), headers=auth("root"))
+    for category, changes in [
+        ("questions", {"criterion": "Упомянуты примеры", "text": "Приведите примеры."}),
+        ("tasks", {"title": "Пары", "tests": [{"name": "пример", "args": [[], 1], "expected": False}]}),
+    ]:
+        path = "/api/admin/" + category
+        assert (await client.get(path, headers=auth())).status_code == 403
+        entry = (await client.get(path, headers=auth("root"))).json()[0]
+        entry.update(changes, isActive=False)
+        response = await client.put(f"{path}/{entry['id']}", json=entry, headers=auth("root"))
+        assert response.status_code == 204, response.text
+        assert (await client.get(path, headers=auth("root"))).json()[0] == entry
