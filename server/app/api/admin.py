@@ -3,12 +3,12 @@
 """Admin endpoints: bank import (FR-16)."""
 
 from fastapi import APIRouter
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import AdminUserId, SessionFactory
 from app.api.errors import ApiError
-from app.infrastructure.db.models import Question, CodeTask, Topic
+from app.infrastructure.db.models import Account, InterviewSession, Question, CodeTask, Topic
 from app.domain.bank import BankQuestion, BankTask, Bank, ImportResult, UnknownTopicError
 from app.infrastructure.db.bank_import import import_bank
 
@@ -75,3 +75,18 @@ async def edit_question(key: int, data: BankQuestion, _: AdminUserId, factory: S
 @router.put("/tasks/{key}", status_code=204)
 async def edit_task(key: int, data: BankTask, _: AdminUserId, factory: SessionFactory) -> None:
     await replace(factory, key, data)
+
+
+@router.get("/metrics")
+async def metrics(_: AdminUserId, factory: SessionFactory) -> dict[str, int]:
+    """Account-level counts for the free pilot. Exclude staff and legacy demo owners."""
+    completions = (select(InterviewSession.user_id, func.count().label("total"))
+                   .where(InterviewSession.status == "finished")
+                   .group_by(InterviewSession.user_id).subquery())
+    query = (select(func.count(Account.id).label("registered"),
+                    func.count(completions.c.total).label("completedOnceOrMore"),
+                    func.count().filter(completions.c.total >= 2).label("completedTwiceOrMore"))
+             .outerjoin(completions, completions.c.user_id == Account.id)
+             .where(Account.is_admin.is_(False)))
+    async with factory() as db:
+        return dict((await db.execute(query)).mappings().one())
