@@ -20,6 +20,26 @@ services:
     networks: [backend]
     restart: unless-stopped
 
+  backup:
+    image: postgres:16
+    profiles: [backups]
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-app}
+      PGDATABASE: ${POSTGRES_DB:-interview}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-app}
+      BACKUP_DIR: /backups
+    volumes:
+      - ./backup.sh:/opt/backup.sh:ro
+      - ./restore-check.sh:/opt/restore-check.sh:ro
+      - ${BACKUP_PATH:-./backups}:/backups
+    networks: [backend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    command: ["sh", "-ec", "while true; do sh /opt/backup.sh; sleep 86400; done"]
+    restart: unless-stopped
+
   # REST API: applies migrations, loads the question bank (idempotent) and serves /api.
   api:
     build: ../server

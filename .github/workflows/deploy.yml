@@ -84,7 +84,7 @@ jobs:
             }
             healthy() {
               for i in $(seq 1 30); do
-                curl -fsS "http://localhost:$(grep -E '^WEB_PORT=' deploy/.env | cut -d= -f2 || echo 8080)/api/openapi.json" > /dev/null && return 0
+                curl -fsS "http://localhost:$(grep -E '^WEB_PORT=' deploy/.env | cut -d= -f2 || echo 8080)/api/ready" > /dev/null && return 0
                 sleep 5
               done
               return 1
