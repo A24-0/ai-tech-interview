@@ -50,3 +50,9 @@ class Audit:
             logger.info("audit actor=%s method=%s route=%s status=%s ms=%d",
                         scope.get("state", {}).get("actor", "-"), scope["method"],
                         route, status, (time.monotonic() - started) * 1000)
+
+
+@router.get("/api/access")
+async def access() -> dict[str, object]:
+    """Free MVP. No checkout or payment collection is enabled."""
+    return {"plan": "free", "paymentsEnabled": False, "checkoutUrl": None}

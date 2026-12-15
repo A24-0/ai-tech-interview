@@ -27,3 +27,9 @@ async def test_account_lifecycle(client):
 async def test_validation(client):
     response = await client.post("/api/auth/register", json=dict(DATA, password="short"))
     assert response.status_code == 422 and "short" not in response.text
+
+
+async def test_free_access(client):
+    assert (await client.get("/api/access")).json() == {
+        "plan": "free", "paymentsEnabled": False, "checkoutUrl": None,
+    }
