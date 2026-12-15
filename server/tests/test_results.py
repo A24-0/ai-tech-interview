@@ -104,3 +104,22 @@ async def test_report_resumes_after_worker_stop(client, factory):
         await job
     assert await process_next(factory, FakeChatProvider())
     assert (await client.get(url, headers=auth())).status_code == 200
+
+
+async def test_queue_counts(client, factory):
+    from app.infrastructure.ai.fake import FakeChatProvider
+    from app.worker.reports import process_next
+
+    endpoint = "/api/admin/queues"
+    assert (await client.get(endpoint, headers=auth())).status_code == 403
+    sid = (await start(client, await seed_bank(factory)))["id"]
+    await send(client, sid)
+    path = "/api/interviews/" + sid
+    await client.post(path + "/finish", headers=auth())
+    await client.post(path + "/report", headers={**auth(), "Prefer": "respond-async"})
+    counts = (await client.get(endpoint, headers=auth("root"))).json()
+    assert counts["reports"] == {"queued": 1, "running": 0, "failed": 0}
+    assert counts["runs"] == {"queued": 0, "running": 0, "failed": 0}
+    await process_next(factory, FakeChatProvider(fail=True))
+    counts = (await client.get(endpoint, headers=auth("root"))).json()
+    assert counts["reports"] == {"queued": 0, "running": 0, "failed": 1}

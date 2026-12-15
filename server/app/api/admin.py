@@ -90,3 +90,30 @@ async def metrics(_: AdminUserId, factory: SessionFactory) -> dict[str, int]:
              .where(Account.is_admin.is_(False)))
     async with factory() as db:
         return dict((await db.execute(query)).mappings().one())
+
+
+@router.get("/queues")
+async def queues(_: AdminUserId, factory: SessionFactory) -> dict[str, dict[str, int]]:
+    """Depth and failures without source code, model output or account identifiers."""
+    from datetime import UTC, datetime
+
+    from app.infrastructure.db.code_runs import CodeRunModel
+    from app.infrastructure.db.models import ReportJob
+
+    now = datetime.now(UTC)
+    async with factory() as db:
+        runs = dict((await db.execute(
+            select(CodeRunModel.status, func.count()).where(
+                CodeRunModel.status.in_(("queued", "running", "failed"))
+            ).group_by(CodeRunModel.status)
+        )).all())
+        reports = (await db.execute(select(
+            func.count().filter(ReportJob.failed.is_(True)),
+            func.count().filter(ReportJob.failed.is_(False), ReportJob.lease_until > now),
+            func.count(),
+        ))).one()
+    failed, running, total = reports
+    return {
+        "runs": {status: runs.get(status, 0) for status in ("queued", "running", "failed")},
+        "reports": {"queued": total - failed - running, "running": running, "failed": failed},
+    }
