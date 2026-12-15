@@ -24,7 +24,7 @@ CHILD_ENV = {"PATH": "/usr/local/bin:/usr/bin:/bin", "LANG": "C.UTF-8"}
 # Runs inside the per-test process. Reads its config from stdin before importing the
 # solution and reports through a dedicated pipe, so stdout/stderr stay the user's.
 DRIVER = r"""
-import json, os, sys, time, traceback
+import json, os, sys, time
 
 cfg = json.loads(sys.stdin.read())
 sys.path.insert(0, cfg["dir"])
@@ -45,6 +45,7 @@ def emit(data):
 
 
 def describe(exc):
+    import traceback
     text = "".join(traceback.format_exception_only(type(exc), exc)).strip()
     for frame in reversed(traceback.extract_tb(exc.__traceback__)):
         if frame.filename == SOLUTION:

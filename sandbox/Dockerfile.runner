@@ -4,6 +4,9 @@
 # Runtime limits are set by DockerSandbox
 FROM python:3.12-slim
 
+# The runtime filesystem is read-only. Cache standard library bytecode once
+# so each fresh test interpreter does not compile the same modules.
+RUN python -I -c "import ast, dataclasses, json, shutil, subprocess, tempfile, threading, traceback, typing"
 COPY runner.py /runner/runner.py
 
 USER 65534:65534
