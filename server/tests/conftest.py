@@ -59,6 +59,15 @@ def interviewer() -> FlakyInterviewer:
 
 @pytest.fixture
 async def client(factory: Factory, interviewer: FlakyInterviewer) -> AsyncIterator[httpx.AsyncClient]:
+    from app.api.deps import digest
+    from app.infrastructure.db.models import Account, LoginSession
+
+    async with factory() as db, db.begin():
+        for name in ("alice", "bob", "root", "ops"):
+            user = Account(email=name+"@example.com", password_hash="disabled", is_admin=name in ("root", "ops"))
+            db.add(user)
+            await db.flush()
+            db.add(LoginSession(digest=digest(name), account_id=user.id, expires=4102444800, deadline=4102444800))
     app = create_app()
     app.dependency_overrides[get_session_factory] = lambda: factory
     app.dependency_overrides[get_interviewer] = lambda: interviewer

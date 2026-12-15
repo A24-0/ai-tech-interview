@@ -1,49 +1,56 @@
-# Copyright (c) 2026 AI Tech Interview authors. All rights reserved.
-# Proprietary and confidential. See LICENSE in the project root.
-"""Request dependencies. Auth is a placeholder until the real JWT module lands."""
-
-import os
+import hashlib
+import time
 import uuid
 from typing import Annotated
 
 from fastapi import Depends, Header
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.api.errors import ApiError
+from app.infrastructure.db.models import Account, LoginSession
 from app.infrastructure.db.session import get_session, get_session_factory
 
-_NAMESPACE = uuid.UUID("5d3f1c0e-8a1b-4c55-9b0a-2f6f0c1d7a11")
+SessionFactory = Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)]
+DbSession = Annotated[AsyncSession, Depends(get_session)]
 
 
-def _bearer_token(authorization: str | None) -> str:
-    if not authorization or not authorization.lower().startswith("bearer "):
+def digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def session_key(authorization: Annotated[str | None, Header()] = None) -> str:
+    scheme, _, token = (authorization or "").partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
         raise ApiError(401, "unauthorized", "Требуется авторизация")
-    token = authorization[7:].strip()
-    if not token:
-        raise ApiError(401, "unauthorized", "Требуется авторизация")
-    return token
+    return digest(token.strip())
 
 
-async def get_current_user_id(authorization: Annotated[str | None, Header()] = None) -> uuid.UUID:
-    """Stub: any Bearer token identifies a user; the same token is the same user.
-    A token that is itself a UUID is taken as the user id."""
-    token = _bearer_token(authorization)
-    try:
-        return uuid.UUID(token)
-    except ValueError:
-        return uuid.uuid5(_NAMESPACE, token)
+SessionKey = Annotated[str, Depends(session_key)]
 
 
-async def require_admin(authorization: Annotated[str | None, Header()] = None) -> uuid.UUID:
-    """Stub of role=admin: the token must be listed in ADMIN_TOKENS (comma-separated)."""
-    token = _bearer_token(authorization)
-    admins = {t.strip() for t in os.environ.get("ADMIN_TOKENS", "").split(",") if t.strip()}
-    if token not in admins:
+async def current_account(key: SessionKey, factory: SessionFactory) -> Account:
+    async with factory() as db:
+        account = await db.scalar(select(Account).join(LoginSession).where(
+            LoginSession.digest == key, LoginSession.expires > int(time.time())
+        ))
+    if account is None:
+        raise ApiError(401, "unauthorized", "Войдите в аккаунт")
+    return account
+
+
+CurrentAccount = Annotated[Account, Depends(current_account)]
+
+
+async def get_current_user_id(account: CurrentAccount) -> uuid.UUID:
+    return account.id
+
+
+async def require_admin(account: CurrentAccount) -> uuid.UUID:
+    if not account.is_admin:
         raise ApiError(403, "forbidden", "Нужна роль администратора")
-    return uuid.uuid5(_NAMESPACE, token)
+    return account.id
 
 
 CurrentUserId = Annotated[uuid.UUID, Depends(get_current_user_id)]
 AdminUserId = Annotated[uuid.UUID, Depends(require_admin)]
-SessionFactory = Annotated[async_sessionmaker[AsyncSession], Depends(get_session_factory)]
-DbSession = Annotated[AsyncSession, Depends(get_session)]

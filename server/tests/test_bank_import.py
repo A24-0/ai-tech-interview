@@ -52,11 +52,6 @@ async def _create_tables(url: str) -> None:
     await engine.dispose()
 
 
-@pytest.fixture(autouse=True)
-def admin_token(monkeypatch):
-    monkeypatch.setenv("ADMIN_TOKENS", "root, ops")
-
-
 def test_seed_has_ten_questions_of_three_levels():
     bank = Bank.model_validate_json(SEED.read_text(encoding="utf-8"))
     assert [t.code for t in bank.topics] == ["python_basics"]

@@ -2,8 +2,7 @@
 # Proprietary and confidential. See LICENSE in the project root.
 """Interview sessions, messages and the question/task bank (S2-Y1, FR-16).
 
-user_id has no foreign key yet: users belong to the auth module, which is not in the
-Python version yet.
+Legacy interviews retain their original owner IDs.
 """
 
 import uuid
@@ -164,3 +163,23 @@ class Message(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     session: Mapped[InterviewSession] = relationship(back_populates="messages")
+
+
+class Account(Base):
+    __tablename__ = "accounts"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(254), unique=True)
+    password_hash: Mapped[str]
+    name: Mapped[str] = mapped_column(String(80), default="")
+    level: Mapped[str] = mapped_column(String(12), default="junior")
+    is_admin: Mapped[bool] = mapped_column(default=False)
+
+
+class LoginSession(Base):
+    __tablename__ = "login_sessions"
+
+    digest: Mapped[str] = mapped_column(String(64), primary_key=True)
+    account_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("accounts.id", ondelete="CASCADE"), index=True)
+    expires: Mapped[int] = mapped_column(BigInteger, index=True)
+    deadline: Mapped[int] = mapped_column(BigInteger)

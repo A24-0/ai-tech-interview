@@ -13,7 +13,7 @@ docker build -f sandbox/Dockerfile.runner -t interview-sandbox:latest sandbox
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 ```
 
-Клиент открывается на `http://localhost:8080`. Вход демо-аккаунтом: токен доступа к API пока равен e-mail пользователя, роль администратора даёт токен из `ADMIN_TOKENS`.
+Клиент открывается на `http://localhost:8080`. До обновления клиента проверяйте API через `/docs` на локальном порту uvicorn. Старые демо-аккаунты действуют только в автономном клиенте. Порядок входа описан в [плане выпуска](../docs/release.md).
 
 Образ песочницы собирается отдельно: через docker-socket-proxy образы собирать и скачивать нельзя (`IMAGES=0`). Логи обработчика: `docker compose -f deploy/docker-compose.yml logs -f worker`.
 

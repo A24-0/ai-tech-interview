@@ -68,7 +68,16 @@ async def client(session_factory: async_sessionmaker[AsyncSession]) -> AsyncIter
         async with session_factory() as session:
             yield session
 
+    from app.api.deps import SessionKey, digest, get_current_user_id
+    from app.api.errors import ApiError
+
+    async def fixture_user(key: SessionKey) -> uuid.UUID:
+        if key not in identities:
+            raise ApiError(401, "unauthorized", "Требуется авторизация")
+        return identities[key]
+
     app = FastAPI()
+    app.dependency_overrides[get_current_user_id] = fixture_user
     install_error_handlers(app)
     app.include_router(runs.router)
     app.dependency_overrides[get_session] = override_session
@@ -76,7 +85,12 @@ async def client(session_factory: async_sessionmaker[AsyncSession]) -> AsyncIter
         yield http
 
 
+identities: dict[str, uuid.UUID] = {}
+
+
 def auth(user_id: uuid.UUID) -> dict[str, str]:
+    from app.api.deps import digest
+    identities[digest(str(user_id))] = user_id
     return {"Authorization": f"Bearer {user_id}"}
 
 
