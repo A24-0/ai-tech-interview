@@ -2,9 +2,10 @@ import json
 import uuid
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 
 from app.api.deps import CurrentUserId, SessionFactory
@@ -14,7 +15,7 @@ from app.infrastructure.ai import get_chat_provider
 from app.infrastructure.ai.fake import FakeChatProvider
 from app.infrastructure.db.code_runs import CodeRunModel
 from app.infrastructure.db.models import InterviewSession as Interview
-from app.infrastructure.db.models import Message, Question, Report, Topic
+from app.infrastructure.db.models import Message, Question, Report, ReportJob, Topic
 
 router = APIRouter(prefix="/api", tags=["results"])
 Provider = Annotated[ChatProvider, Depends(get_chat_provider)]
@@ -106,12 +107,22 @@ async def owned(factory: SessionFactory, user: uuid.UUID, session_id: uuid.UUID)
         return interview
 
 
-@router.get("/interviews/{session_id}/report")
-async def read_report(session_id: uuid.UUID, user: CurrentUserId, factory: SessionFactory) -> Body:
+def pending(session_id: uuid.UUID) -> JSONResponse:
+    return JSONResponse({"sessionId": str(session_id), "status": "processing"}, status_code=202,
+                        headers={"Retry-After": "3", "Location": f"/api/interviews/{session_id}/report"})
+
+
+@router.get("/interviews/{session_id}/report", response_model=None, responses={202: {"description": "Отчёт готовится"}})
+async def read_report(session_id: uuid.UUID, user: CurrentUserId, factory: SessionFactory) -> Body | JSONResponse:
     await owned(factory, user, session_id)
     async with factory() as db:
+        job = await db.get(ReportJob, session_id)
         report = await db.get(Report, session_id)
         if report is None:
+            if job and job.failed:
+                raise ApiError(503, "grading_unavailable", "Повторите запрос на формирование отчёта")
+            if job:
+                return pending(session_id)
             raise ApiError(404, "report_missing", "Отчёт ещё не сформирован")
         practice = report.body.get("practice")
         if practice and not practice.get("review"):
@@ -122,15 +133,34 @@ async def read_report(session_id: uuid.UUID, user: CurrentUserId, factory: Sessi
         return report.body
 
 
-@router.post("/interviews/{session_id}/report")
-async def build_report(session_id: uuid.UUID, user: CurrentUserId, factory: SessionFactory, provider: Provider) -> Body:
-    interview = await owned(factory, user, session_id)
-    if interview.status != "finished":
-        raise ApiError(409, "not_finished", "Сначала завершите интервью")
-    async with factory() as db:
+@router.post("/interviews/{session_id}/report", response_model=None, responses={202: {"description": "Отчёт готовится"}})
+async def build_report(session_id: uuid.UUID, user: CurrentUserId, factory: SessionFactory,
+                       provider: Provider, prefer: Annotated[str, Header()] = "") -> Body | JSONResponse:
+    background = "respond-async" in {item.strip().lower() for item in prefer.split(",")}
+    async with factory() as db, db.begin():
+        interview = await db.get(Interview, session_id, with_for_update=True)
+        if not interview or interview.user_id != user:
+            raise ApiError(404, "not_found", "Интервью не найдено")
+        if interview.status != "finished":
+            raise ApiError(409, "not_finished", "Сначала завершите интервью")
         previous = await db.get(Report, session_id)
+        if previous is None:
+            job = await db.get(ReportJob, session_id, with_for_update=True)
+            if job and not job.failed:
+                return pending(session_id)
+            if background:
+                if job:
+                    job.failed = False
+                    job.lease_until = None
+                else:
+                    db.add(ReportJob(session_id=session_id))
+                return pending(session_id)
     if previous:
         return await read_report(session_id, user, factory)
+    return await generate_report(session_id, factory, provider)
+
+
+async def generate_report(session_id: uuid.UUID, factory: SessionFactory, provider: ChatProvider) -> Body:
     async with factory() as db:
         messages = await db.scalars(select(Message).where(Message.session_id == session_id).order_by(Message.id))
         groups: list[tuple[Question, list[Message]]] = []
@@ -178,6 +208,8 @@ async def build_report(session_id: uuid.UUID, user: CurrentUserId, factory: Sess
     async with factory() as db:
         db.add(Report(session_id=session_id, score=score, body=body))
         try:
+            await db.flush()
+            await db.execute(delete(ReportJob).where(ReportJob.session_id == session_id))
             await db.commit()
         except IntegrityError:
             await db.rollback()

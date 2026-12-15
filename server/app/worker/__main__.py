@@ -3,6 +3,7 @@
 """Entry point: python -m app.worker. Stops gracefully on SIGTERM / SIGINT."""
 
 import asyncio
+import contextlib
 import logging
 import os
 import signal
@@ -15,6 +16,7 @@ from app.worker.deps import build_reviewer, build_sandbox
 from app.worker.log import configure_logging
 from app.worker.loop import Worker
 from app.worker.processor import RunProcessor
+from app.worker.reports import consume
 from app.worker.settings import WorkerSettings
 
 logger = logging.getLogger("app.worker")
@@ -39,13 +41,18 @@ async def serve(settings: WorkerSettings) -> None:
     engine = create_async_engine(
         os.environ["DATABASE_URL"], pool_pre_ping=True, connect_args={"server_settings": _DB_TIMEOUTS}
     )
-    queue = PgCodeRunQueue(async_sessionmaker(engine, expire_on_commit=False))
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    queue = PgCodeRunQueue(factory)
     processor = RunProcessor(queue, build_sandbox(), build_reviewer(), settings)
     worker = Worker(queue, processor, settings, worker_id=f"{socket.gethostname()}:{os.getpid()}")
     logger.info("worker_started", extra={"fields": {"worker_id": worker.worker_id, "concurrency": settings.concurrency}})
+    reports = asyncio.create_task(consume(factory))
     try:
         await worker.run(stop)
     finally:
+        reports.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await reports
         await engine.dispose()
     logger.info("worker_stopped", extra={"fields": {"worker_id": worker.worker_id}})
 

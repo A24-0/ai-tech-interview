@@ -66,7 +66,19 @@ async def main():
 
         async def finish(headers, path, code, submitted):
             await request("POST", path + "/finish", headers)
-            report = await request("POST", path + "/report", headers)
+            if submitted:
+                reply = await api.post(path + "/report", headers={**headers, "Prefer": "respond-async"})
+                assert reply.status_code == 202
+                async with asyncio.timeout(60):
+                    while True:
+                        saved = await api.get(path + "/report", headers=headers)
+                        if saved.status_code != 202:
+                            saved.raise_for_status()
+                            report = saved.json()
+                            break
+                        await asyncio.sleep(0.5)
+            else:
+                report = await request("POST", path + "/report", headers)
             assert len(report["theory"]) == 3
             if submitted:
                 assert report["practice"]["score"] == 10 and report["practice"]["code"] == code

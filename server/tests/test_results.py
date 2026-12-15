@@ -46,3 +46,61 @@ async def test_pilot_counts_unique_accounts(client, factory):
     assert (await client.get("/api/admin/metrics", headers=auth("root"))).json() == {
         "registered": 2, "completedOnceOrMore": 1, "completedTwiceOrMore": 1,
     }
+
+
+async def test_background_report_retry_and_ownership(client, factory):
+    from app.infrastructure.ai.fake import FakeChatProvider
+    from app.worker.reports import process_next
+
+    sid = (await start(client, await seed_bank(factory)))["id"]
+    await send(client, sid)
+    path = "/api/interviews/" + sid
+    await client.post(path + "/finish", headers=auth())
+    url = path + "/report"
+    headers = {**auth(), "Prefer": "respond-async"}
+    for _ in range(2):
+        response = await client.post(url, headers=headers)
+        assert response.status_code == 202
+        assert response.headers["location"] == url
+    assert (await client.get(url, headers=auth("bob"))).status_code == 404
+    assert (await client.get(url, headers=auth())).status_code == 202
+    assert await process_next(factory, FakeChatProvider(fail=True))
+    assert (await client.get(url, headers=auth())).status_code == 503
+    assert not await process_next(factory, FakeChatProvider())
+    assert (await client.post(url, headers=headers)).status_code == 202
+    assert await process_next(factory, FakeChatProvider())
+    report = await client.get(url, headers=auth())
+    assert report.status_code == 200 and report.json()["sessionId"] == sid
+    assert (await client.post(url, headers=headers)).json() == report.json()
+    assert not await process_next(factory, FakeChatProvider())
+
+
+async def test_report_resumes_after_worker_stop(client, factory):
+    import asyncio
+    from unittest.mock import AsyncMock
+    import pytest
+    from app.infrastructure.ai.fake import FakeChatProvider
+    from app.worker.reports import process_next
+
+    sid = (await start(client, await seed_bank(factory)))["id"]
+    await send(client, sid)
+    path = "/api/interviews/" + sid
+    await client.post(path + "/finish", headers=auth())
+    url = path + "/report"
+    await client.post(url, headers={**auth(), "Prefer": "respond-async"})
+    entered = asyncio.Event()
+
+    async def stalled(*args, **kwargs):
+        entered.set()
+        await asyncio.Event().wait()
+
+    provider = AsyncMock()
+    provider.complete_json.side_effect = stalled
+    job = asyncio.create_task(process_next(factory, provider))
+    await asyncio.wait_for(entered.wait(), 5)
+    assert not await process_next(factory, FakeChatProvider())
+    job.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await job
+    assert await process_next(factory, FakeChatProvider())
+    assert (await client.get(url, headers=auth())).status_code == 200

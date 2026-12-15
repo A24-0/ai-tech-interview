@@ -92,6 +92,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      api:
+        condition: service_healthy
       docker-socket-proxy:
         condition: service_started
     networks: [backend, sandbox-control]
